@@ -69,16 +69,27 @@ for name in "${packages[@]}"; do
   fi
 done
 
-for name in "${packages[@]}"; do
-  verified=false
-  for attempt in 1 2 3 4 5 6; do
-    if remote="$(lookup "$name")" && [[ "$remote" == "${digests[$name]}" ]]; then
-      verified=true
-      break
+# The registry may queue a new version for scanning before it is downloadable.
+# Never infer a failed publish from a short period of public 404s.
+declare -A verified
+for ((pass=1; pass<=31; pass++)); do
+  pending=0
+  for name in "${packages[@]}"; do
+    [[ "${verified[$name]:-false}" == true ]] && continue
+    if remote="$(lookup "$name")"; then
+      if [[ "$remote" != "${digests[$name]}" ]]; then
+        echo "::error::Existing $name@$VERSION has a different registry digest"
+        exit 1
+      fi
+      verified[$name]=true
+      echo "Verified $name@$VERSION"
+    else
+      ((pending+=1))
     fi
-    sleep 5
   done
-  test "$verified" = true
-  echo "Verified $name@$VERSION"
+  if [[ "$pending" == 0 ]]; then exit 0; fi
+  if [[ "$pass" == 1 ]]; then echo "Waiting for $pending package version(s) to become downloadable"; fi
+  if [[ "$pass" != 31 ]]; then sleep 10; fi
 done
-
+echo "::error::npm accepted publish requests, but $pending version(s) did not become verifiable within the polling window. Check registry processing before retrying."
+exit 1
