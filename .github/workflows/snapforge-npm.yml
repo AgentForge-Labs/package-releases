@@ -1,0 +1,72 @@
+name: SnapForge npm release
+on:
+  pull_request:
+    branches: [main]
+  release:
+    types: [published]
+permissions:
+  contents: read
+
+concurrency:
+  group: snapforge-npm-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest -v && bash -n publish.sh
+
+  qualify:
+    if: github.repository == 'AgentForge-Labs/package-releases' && github.event_name == 'release' && startsWith(github.ref, 'refs/tags/snapforge-v') && github.actor_id == '47687438' && github.triggering_actor == 'ahmethann'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.assets.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify owner, tag, immutability, and client archives
+        id: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash publish.sh qualify
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: snapforge-npm-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            sealed/
+            SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: vars.SNAPFORGE_NPM_ENABLED == 'true'
+    needs: qualify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: snapforge-npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: snapforge-npm-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Publish with npm OIDC and verify registry checksums
+        env:
+          VERSION: ${{ needs.qualify.outputs.version }}
+        run: bash publish.sh publish
+
