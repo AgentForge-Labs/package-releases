@@ -1,0 +1,8 @@
+# Telegram Notifier npm release
+
+This channel handles only `@agentforge/telegram-notifier`, `@agentforge/telegram-notifier-cli`, and `@agentforge/telegram-notifier-mcp`. It never handles SnapForge, the self-hosted Community Edition, server images, or source packages. These clients require a verified account/API key, including on Free. The public package contains executable client JavaScript and type declarations, not the TypeScript source tree, server or source maps.
+
+1. Build and test the three clients from an approved product commit. Use `python3 telegram-notifier/prepare.py <built-npm-dir> <new-output-dir> <version>`; run the archive verifier and perform an isolated clean install (including the npm bin launcher and anonymous auth rejection).
+2. In this repository, create a release draft for `telegram-notifier-vX.Y.Z` pointing to the current protected `main`. Upload only the three prepared tarballs. The owner publishes it. Releases with another product's tag or package manifest cannot enter this publisher.
+3. For an npm package that does not exist yet, complete npm's authorized initial publication before configuring Trusted Publishing. Configure each of the three packages with repository `AgentForge-Labs/package-releases`, workflow `telegram-notifier-npm.yml`, environment `telegram-notifier-npm`, with direct publish permission. After verifying all bindings, set the repository variable `TELEGRAM_NOTIFIER_NPM_ENABLED=true`. No persistent npm write token is used.
+4. Existing versions are not overwritten. A matching digest is accepted on re-verification; a different digest is a hard failure. Verify public install after npm completes processing.
