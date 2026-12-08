@@ -5,7 +5,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
-from verify import BASE, PACKAGES, REPO, SDK, SCOPE, verify
+from verify import BASE, PACKAGES, REPO, SDK, verify
 
 
 class TelegramReleaseContract(unittest.TestCase):
@@ -13,7 +13,7 @@ class TelegramReleaseContract(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             for stem, required in PACKAGES.items():
-                package = SCOPE + stem.removeprefix("agentforge-")
+                package = stem
                 manifest = {
                     "name": wrong_package or package, "version": "0.2.2",
                     "license": "UNLICENSED",
@@ -36,6 +36,10 @@ class TelegramReleaseContract(unittest.TestCase):
     def test_snapforge_identity_rejected_even_with_telegram_filename(self):
         with self.assertRaises(ValueError):
             self.fixtures(wrong_package="screenshotmcp-cli")
+
+    def test_old_scope_rejected(self):
+        with self.assertRaises(ValueError):
+            self.fixtures(wrong_package="@agentforge/telegram-notifier")
 
     def test_server_rejected(self):
         with self.assertRaises(ValueError):

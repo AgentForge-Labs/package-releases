@@ -30,6 +30,7 @@ for stem, files in PACKAGES.items():
                 data = source.extractfile(m).read()
                 if m.name in files:
                     data = re.sub(rb"(?m)^//[#@] sourceMappingURL=.*(?:\r?\n|$)", b"", data)
+                data = data.replace(b'@agentforge/telegram-notifier', b'agentforge-telegram-notifier')
                 entries[m.name] = (m.mode, data)
             elif m.name not in {p + ".map" for p in files}:
                 raise ValueError("Unexpected non-client file in input archive")
@@ -45,7 +46,7 @@ for stem, files in PACKAGES.items():
     readme = "\n".join(line for line in readme.splitlines()
                        if "monorepo" not in line and "jsr" not in line.lower())
     if stem == "agentforge-telegram-notifier":
-        readme = readme.replace("# @agentforge/telegram-notifier\n", "# @agentforge/telegram-notifier\n\nJavaScript SDK for the hosted Telegram Notifier API.\n", 1)
+        readme = readme.replace("# agentforge-telegram-notifier\n", "# agentforge-telegram-notifier\n\nJavaScript SDK for the hosted Telegram Notifier API.\n", 1)
     entries["package/README.md"] = (0o644, (readme.strip() + "\n").encode())
     with (args.destination / filename).open("wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as zipped, tarfile.open(fileobj=zipped, mode="w") as archive:
         for path, (mode, content) in sorted(entries.items()):

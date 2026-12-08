@@ -8,8 +8,7 @@ from pathlib import Path
 
 REPO = "AgentForge-Labs/package-releases"
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
-SCOPE = "@agentforge/"
-SDK = SCOPE + "telegram-notifier"
+SDK = "agentforge-telegram-notifier"
 BASE = {"package/package.json", "package/README.md", "package/LICENSE"}
 ENTRIES = {
     "agentforge-telegram-notifier": ("index", "node-auth"),
@@ -38,7 +37,7 @@ def verify(directory, version):
             if members.keys() != BASE | required:
                 raise ValueError(f"{stem}: missing archive members")
             manifest = json.loads(members["package/package.json"])
-            name = SCOPE + stem.removeprefix("agentforge-")
+            name = stem
             expected_deps = {} if name == SDK else {SDK: "^" + version}
             if (manifest.get("name") != name or manifest.get("version") != version or
                 manifest.get("license") != "UNLICENSED" or manifest.get("private") or
@@ -47,7 +46,7 @@ def verify(directory, version):
                 manifest.get("dependencies", {}) != expected_deps or "scripts" in manifest):
                 raise ValueError(f"{stem}: invalid package identity or manifest")
             for content in members.values():
-                if b"sourceMappingURL=" in content or b"telegram-notifier-public_commercial" in content:
+                if b"sourceMappingURL=" in content or b"telegram-notifier-public_commercial" in content or b"@agentforge/telegram-notifier" in content:
                     raise ValueError(f"{stem}: private repo reference or source map")
         print(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}")
 
