@@ -1,0 +1,133 @@
+name: Telegram Notifier NuGet release
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/telegram-notifier-nuget.yml"
+      - "telegram-notifier-nuget/**"
+  release:
+    types: [published]
+permissions:
+  contents: read
+
+concurrency:
+  group: telegram-notifier-nuget-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s telegram-notifier-nuget -v
+
+  qualify:
+    if: github.repository == 'AgentForge-Labs/package-releases' && github.event_name == 'release' && startsWith(github.ref, 'refs/tags/telegram-notifier-dotnet-v') && github.actor_id == '47687438' && github.triggering_actor == 'ahmethann'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.seal.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify the owner release and the allowlisted package
+        id: seal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF#refs/tags/telegram-notifier-dotnet-v}"
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/branches/main" | jq -e --arg sha "$GITHUB_SHA" '.protected and .commit.sha == $sha'
+          id="$(jq -er 'select(.action == "published" and .sender.id == 47687438) | .release.id' "$GITHUB_EVENT_PATH")"
+          [[ "$id" =~ ^[1-9][0-9]*$ ]]
+          file="AgentForge.TelegramNotifier.$version.nupkg"
+          release="$(gh api "repos/$GITHUB_REPOSITORY/releases/$id")"
+          asset="$(jq -er --arg tag "${GITHUB_REF#refs/tags/}" --arg file "$file" '
+            select(.tag_name == $tag and .author.id == 47687438 and .immutable and (.draft or .prerelease | not) and (.assets | length == 1))
+            | .assets[0] | select(.name == $file and .state == "uploaded" and .size > 0 and .size <= 5000000 and (.digest | test("^sha256:[0-9a-f]{64}$")))' <<< "$release")"
+          asset_id="$(jq -er '.id' <<< "$asset")"
+          [[ "$asset_id" =~ ^[1-9][0-9]*$ ]]
+          mkdir sealed
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" > "sealed/$file"
+          printf '%s  %s\n' "$(jq -er '.digest[7:]' <<< "$asset")" "sealed/$file" | sha256sum --strict -c -
+          python3 telegram-notifier-nuget/verify.py "sealed/$file" "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: telegram-notifier-nuget-${{ github.run_id }}-${{ github.run_attempt }}
+          path: sealed/*.nupkg
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: qualify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: telegram-notifier-nuget
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.qualify.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: telegram-notifier-nuget-${{ github.run_id }}-${{ github.run_attempt }}
+          path: sealed
+      - name: Verify this run's owner approval and package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          environment="$(gh api "repos/$GITHUB_REPOSITORY/environments/telegram-notifier-nuget")"
+          id="$(jq -er 'select(.can_admins_bypass == false and any(.protection_rules[]; .type == "required_reviewers" and any(.reviewers[]; .reviewer.id == 47687438))) | .id' <<< "$environment")"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
+            jq -e --argjson id "$id" 'any(.[]; .state == "approved" and .user.id == 47687438 and any(.environments[]; .id == $id))'
+          python3 telegram-notifier-nuget/verify.py "sealed/AgentForge.TelegramNotifier.$VERSION.nupkg" "$VERSION"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: "8.0.x"
+      - name: Get temporary NuGet publishing credential
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Publish the verified binary only
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$NUGET_API_KEY"
+          dotnet nuget push "sealed/AgentForge.TelegramNotifier.$VERSION.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --no-symbols
+      - name: Verify registry artifact and fresh consumer restore
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          url="https://api.nuget.org/v3-flatcontainer/agentforge.telegramnotifier/$VERSION/agentforge.telegramnotifier.$VERSION.nupkg"
+          for i in {1..30}; do
+            code="$(curl --max-time 10 -sS -o "$tmp/registry.nupkg" -w '%{http_code}' "$url")"
+            if [[ "$code" == 200 ]]; then break; fi
+            test "$code" = 404
+            sleep 10
+          done
+          test "$code" = 200
+          python3 telegram-notifier-nuget/verify.py "sealed/AgentForge.TelegramNotifier.$VERSION.nupkg" "$VERSION" "$tmp/registry.nupkg"
+          export NUGET_PACKAGES="$tmp/packages"
+          dotnet new console -o "$tmp/Consumer" -f net8.0 --no-restore
+          dotnet add "$tmp/Consumer" package AgentForge.TelegramNotifier --version "$VERSION" --source https://api.nuget.org/v3/index.json
+          printf '%s\n' 'System.Console.WriteLine(typeof(AgentForge.TelegramNotifier.ITelegramNotifierClient).FullName);' > "$tmp/Consumer/Program.cs"
+          dotnet run --project "$tmp/Consumer" --no-restore
