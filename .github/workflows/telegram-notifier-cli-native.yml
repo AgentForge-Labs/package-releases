@@ -11,8 +11,28 @@ permissions:
   contents: read
 
 jobs:
-  native:
+  public-release:
     if: github.repository == 'AgentForge-Labs/package-releases' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'verify/telegram-cli-020-native') || (github.event_name == 'release' && github.event.release.tag_name == 'telegram-notifier-cli-v0.2.0') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      ready: ${{ steps.ready.outputs.ready }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          ready="$(python3 telegram-notifier-cli/native-smoke.py --ready)"
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+          if [[ "$ready" == "false" ]]; then
+            echo "Native QA remains blocked by the unpublished GitHub Release." >> "$GITHUB_STEP_SUMMARY"
+          fi
+        id: ready
+
+  native:
+    needs: public-release
+    if: needs.public-release.outputs.ready == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 12
     strategy:
@@ -30,5 +50,3 @@ jobs:
         with:
           persist-credentials: false
       - run: ${{ matrix.python }} telegram-notifier-cli/native-smoke.py ${{ matrix.os }} ${{ matrix.arch }}
-        env:
-          GH_TOKEN: ${{ github.token }}

@@ -10,6 +10,8 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 REPO = "AgentForge-Labs/package-releases"
 RELEASE_ID = 473542920
@@ -18,8 +20,33 @@ VERSION = "0.2.0"
 SOURCE_SHA = "fe5e867afc690895d00c30b1d9576cb348d29791"
 
 
-def gh_api(*args):
-    return subprocess.check_output(["gh", "api", *args], timeout=80)
+def read_public(url, maximum):
+    req = Request(url, headers={"User-Agent": "AgentForge-CLI-Release-QA"})
+    with urlopen(req, timeout=40) as response:
+        payload = response.read(maximum + 1)
+    if len(payload) > maximum:
+        raise ValueError("unexpected payload size")
+    return payload
+
+
+def public_release():
+    url = f"https://api.github.com/repos/{REPO}/releases/tags/{TAG}"
+    try:
+        return json.loads(read_public(url, 256_000))
+    except HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise
+
+
+def ready():
+    release = public_release()
+    if release is None:
+        print("false")
+        return
+    require(not release["draft"] and release["immutable"] and release["id"] == RELEASE_ID,
+            "release must be the exact owner-published immutable release")
+    print("true")
 
 
 def digest(blob):
@@ -56,9 +83,10 @@ def main():
             "runner is not native to this artifact")
     pinned = {name: checksum for checksum, name in
               (line.split() for line in Path(__file__).with_name("v0.2.0.sha256").read_text().splitlines())}
-    path = f"repos/{REPO}/releases"
-    release = json.loads(gh_api(f"{path}/{RELEASE_ID}"))
-    require(release["id"] == RELEASE_ID and release["tag_name"] == TAG, "unexpected release")
+    release = public_release()
+    require(release and not release["draft"] and release["immutable"] and
+            release["id"] == RELEASE_ID and release["tag_name"] == TAG,
+            "unexpected release; native QA requires the public immutable release")
     assets = {asset["name"]: asset for asset in release["assets"]}
     require(len(assets) == len(release["assets"]) == 7 and set(assets) == set(pinned),
             "unexpected release asset set")
@@ -67,7 +95,10 @@ def main():
     ext = "zip" if system == "windows" else "tar.gz"
     name = f"telegram-notifier_{VERSION}_{system}_{arch}.{ext}"
     asset = assets[name]
-    blob = gh_api(f"{path}/assets/{asset['id']}", "-H", "Accept: application/octet-stream")
+    download_url = f"https://github.com/{REPO}/releases/download/{TAG}/{name}"
+    require(asset["browser_download_url"] == download_url and 1 <= asset["size"] <= 16_000_000,
+            "unexpected attachment URL or size")
+    blob = read_public(download_url, asset["size"])
     require(len(blob) == asset["size"] and digest(blob) == pinned[name], "download did not match the reviewed bytes")
     binary_name, binary = executable(blob, system)
     with tempfile.TemporaryDirectory() as tmp:
@@ -98,4 +129,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--ready"]:
+        ready()
+    else:
+        main()
