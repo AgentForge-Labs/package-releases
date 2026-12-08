@@ -43,7 +43,7 @@ cd sealed
 
 lookup() {
   local name="$1" code
-  code="$(curl --retry 2 -sS --max-time 20 -o "$RUNNER_TEMP/telegram-notifier-npm-metadata.json" -w '%{http_code}' "https://registry.npmjs.org/@agentforge%2f${name#agentforge-}/$VERSION")"
+  code="$(curl --retry 2 -sS --max-time 20 -o "$RUNNER_TEMP/telegram-notifier-npm-metadata.json" -w '%{http_code}' "https://registry.npmjs.org/$name/$VERSION")"
   if [[ "$code" == 404 ]]; then return 44; fi
   if [[ "$code" != 200 ]]; then echo "Registry HTTP $code" >&2; return 75; fi
   jq -er '.dist.integrity | select(test("^sha512-[A-Za-z0-9+/]+={0,2}$"))' "$RUNNER_TEMP/telegram-notifier-npm-metadata.json"
