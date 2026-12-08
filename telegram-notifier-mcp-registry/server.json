@@ -1,0 +1,15 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.AgentForge-Labs/telegram-notifier",
+  "title": "Telegram Notifier",
+  "description": "Hosted two-way Telegram messaging. Requires a Telegram Notifier account, including on the Free plan.",
+  "websiteUrl": "https://relay.web-tasarimci.com",
+  "repository": {
+    "url": "https://github.com/AgentForge-Labs/package-releases",
+    "source": "github"
+  },
+  "version": "1.0.0",
+  "remotes": [
+    { "type": "streamable-http", "url": "https://relay.web-tasarimci.com/mcp" }
+  ]
+}

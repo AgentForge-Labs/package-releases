@@ -1,0 +1,83 @@
+name: Telegram Notifier MCP Registry
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/telegram-notifier-mcp-registry.yml"
+      - "telegram-notifier-mcp-registry/**"
+  workflow_dispatch:
+permissions:
+  contents: read
+
+concurrency:
+  group: telegram-notifier-mcp-registry-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: |
+          bash telegram-notifier-mcp-registry/preflight.sh
+          bash telegram-notifier-mcp-registry/install-publisher.sh "$RUNNER_TEMP/registry"
+          "$RUNNER_TEMP/registry/mcp-publisher" validate telegram-notifier-mcp-registry/server.json
+
+  publish:
+    if: github.repository == 'AgentForge-Labs/package-releases' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor_id == '47687438' && github.triggering_actor == 'ahmethann'
+    needs: verify
+    environment: telegram-notifier-mcp-registry
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Require this run's owner approval and exact protected commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/branches/main" | jq -e --arg sha "$GITHUB_SHA" '.protected and .commit.sha == $sha'
+          metadata="$(gh api "repos/$GITHUB_REPOSITORY/environments/telegram-notifier-mcp-registry")"
+          env_id="$(jq -er 'select(.can_admins_bypass == false and any(.protection_rules[]; .type == "required_reviewers" and any(.reviewers[]; .reviewer.id == 47687438)))|.id' <<< "$metadata")"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
+            jq -e --argjson id "$env_id" 'any(.[]; .state == "approved" and .user.id == 47687438 and any(.environments[]; .id == $id))'
+      - name: Publish remote metadata only and verify the exact entry
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash telegram-notifier-mcp-registry/preflight.sh
+          bash telegram-notifier-mcp-registry/install-publisher.sh "$RUNNER_TEMP/registry"
+          publisher="$RUNNER_TEMP/registry/mcp-publisher"
+          manifest=telegram-notifier-mcp-registry/server.json
+          registry=https://registry.modelcontextprotocol.io
+          query="$registry/v0.1/servers/io.github.AgentForge-Labs%2Ftelegram-notifier/versions/1.0.0"
+          pattern='.server | .name == "io.github.AgentForge-Labs/telegram-notifier" and .version == "1.0.0" and ((.packages // [])|length==0) and .remotes == [{type:"streamable-http",url:"https://relay.web-tasarimci.com/mcp"}]'
+          response="$RUNNER_TEMP/mcp-registry-entry.json"
+          code="$(curl -sS --max-time 20 -o "$response" -w '%{http_code}' "$query")"
+          if [[ "$code" == 200 ]]; then
+            jq -e "$pattern" "$response"
+            exit 0
+          fi
+          test "$code" = 404
+          "$publisher" login github-oidc --registry="$registry"
+          "$publisher" publish "$manifest"
+          for attempt in {1..15}; do
+            code="$(curl -sS --max-time 20 -o "$response" -w '%{http_code}' "$query")"
+            if [[ "$code" == 200 ]]; then
+              jq -e "$pattern" "$response"
+              exit 0
+            fi
+            test "$code" = 404
+            sleep 4
+          done
+          exit 1
